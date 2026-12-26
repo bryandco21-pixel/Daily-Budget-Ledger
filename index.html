@@ -94,6 +94,16 @@
   .txn-amt{font-size:15.5px;}
   .txn-amt.pos{color:var(--sage);}
   .txn-amt.neg{color:var(--rust);}
+  .txn-amt.neu{color:var(--gold);}
+  .acct-card{border:1px solid var(--line-paper); padding:12px 14px; margin-bottom:8px; display:flex; justify-content:space-between; gap:12px; align-items:flex-start;}
+  .acct-card .nm{font-size:14.5px;}
+  .acct-card .tg{font-size:11.5px; color:rgba(243,239,228,0.5); margin-top:2px;}
+  .acct-card .fl{font-size:11px; color:rgba(243,239,228,0.45); margin-top:6px;}
+  .acct-card .bl{font-size:18px; text-align:right; white-space:nowrap;}
+  .acct-total{display:flex; justify-content:space-between; padding:8px 14px; font-size:13px; color:rgba(243,239,228,0.7);}
+  .acct-edit{border:1px solid var(--line-paper); padding:14px; margin-bottom:12px;}
+  .acct-edit label:first-child{margin-top:0;}
+  #acctWrap label, #toAcctWrap label, #catWrap label{margin-top:16px;}
   .txn-del{font-size:11px; color:rgba(243,239,228,0.35); background:none; border:none; cursor:pointer; padding:2px;}
   .empty{padding:40px 10px; text-align:center; color:rgba(243,239,228,0.4); font-size:13.5px;}
 
@@ -105,7 +115,7 @@
     padding:12px 12px; font-size:15px; font-family:inherit;
   }
   input:focus,select:focus{outline:2px solid var(--gold);}
-  .type-tabs{display:grid; grid-template-columns:repeat(5,1fr); gap:1px; background:var(--line-paper); border:1px solid var(--line-paper);}
+  .type-tabs{display:grid; grid-template-columns:repeat(6,1fr); gap:1px; background:var(--line-paper); border:1px solid var(--line-paper);}
   .type-tabs button{
     background:var(--ink-soft); color:rgba(243,239,228,0.6); border:none; padding:10px 2px;
     font-size:11px; cursor:pointer;
@@ -174,6 +184,9 @@
       <div class="kpi debt"><div class="lbl">Amount you owe</div><div class="val mono" id="kpiDebt">₹0</div></div>
     </div>
 
+    <div class="section-title">Bank accounts</div>
+    <div id="accountCards"></div>
+
     <div class="section-title">Insights</div>
     <div id="insights"></div>
 
@@ -204,13 +217,25 @@
       <button data-type="Savings">Savings</button>
       <button data-type="Investment">Invest</button>
       <button data-type="Debt">Debt</button>
+      <button data-type="Transfer">Transfer</button>
+    </div>
+
+    <div id="acctWrap">
+      <label id="acctLabel">Account (bank)</label>
+      <select id="fAccount"></select>
+    </div>
+    <div id="toAcctWrap" style="display:none;">
+      <label>To account</label>
+      <select id="fToAccount"></select>
     </div>
 
     <label>Date</label>
     <input type="date" id="fDate">
 
-    <label>Category</label>
-    <select id="fCategory"></select>
+    <div id="catWrap">
+      <label>Category</label>
+      <select id="fCategory"></select>
+    </div>
 
     <div id="directionWrap">
       <label>Direction</label>
@@ -245,11 +270,13 @@
 
   <!-- SETTINGS -->
   <section class="view" id="view-settings">
-    <div class="section-title">Account setup</div>
-    <div class="set-row">
-      <label>Starting balance (₹)</label>
-      <input type="number" id="setBalance">
-    </div>
+    <div class="section-title">Bank accounts</div>
+    <div class="note" style="margin:-4px 0 12px;">Add each bank you use. The tagline says what it's for, and it shows next to the bank name when you pick an account. Opening balance is what the account held before your first entry here.</div>
+    <div id="acctList"></div>
+    <button class="save-btn" id="saveAccts" style="margin-top:4px;">Save accounts</button>
+    <button class="export-btn" id="addAcct" style="margin-top:10px;">+ Add another account</button>
+
+    <div class="section-title">Debt</div>
     <div class="set-row">
       <label>Starting debt owed (₹)</label>
       <input type="number" id="setDebt">
@@ -307,7 +334,7 @@ const DEFAULT_CATS = {
   Debt: ["Borrowed - Friend","Borrowed - Family","Bank/Loan/Emi","Credit Card Debt","Repayment","Other Debt"]
 };
 
-let state = { transactions: [], categories: JSON.parse(JSON.stringify(DEFAULT_CATS)), settings: { startBalance: 0, startDebt: 0, autoBackup: true, lastBackupAt: null, txnsSinceBackup: 0 } };
+let state = { transactions: [], accounts: [], categories: JSON.parse(JSON.stringify(DEFAULT_CATS)), settings: { startBalance: 0, startDebt: 0, autoBackup: true, lastBackupAt: null, txnsSinceBackup: 0 } };
 let viewingDate = new Date();
 let currentType = "Income";
 
@@ -331,11 +358,12 @@ async function loadState(){
     if(raw){
       const d = JSON.parse(raw);
       if(d.transactions) state.transactions = d.transactions;
+      if(d.accounts) state.accounts = d.accounts;
       if(d.categories) state.categories = d.categories;
       if(d.settings) state.settings = Object.assign({ startBalance:0, startDebt:0, autoBackup:true, lastBackupAt:null, txnsSinceBackup:0 }, d.settings);
     }
   }catch(e){ toast('Could not read saved data on this device'); }
-  document.getElementById('setBalance').value = state.settings.startBalance||0;
+  ensureAccounts();
   document.getElementById('setDebt').value = state.settings.startDebt||0;
   document.getElementById('autoBackupToggle').checked = state.settings.autoBackup!==false;
   updateBackupStatus();
@@ -349,7 +377,7 @@ function updateBackupStatus(){
 }
 async function saveState(){
   try{
-    localStorage.setItem(LS_KEY, JSON.stringify({ transactions: state.transactions, categories: state.categories, settings: state.settings }));
+    localStorage.setItem(LS_KEY, JSON.stringify({ transactions: state.transactions, accounts: state.accounts, categories: state.categories, settings: state.settings }));
   }catch(e){ toast('Save failed — storage may be full'); }
 }
 async function persistTxns(){ await saveState(); }
@@ -362,7 +390,7 @@ function switchView(name){
   document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.toggle('active', b.dataset.view===name));
   if(name==='dashboard') renderDashboard();
   if(name==='ledger') renderLedger();
-  if(name==='settings') renderCatLists();
+  if(name==='settings'){ renderCatLists(); renderAccountSettings(); }
 }
 
 document.querySelectorAll('nav.tabs button').forEach(b=>{
@@ -384,6 +412,139 @@ function refreshMonth(){
   if(activeView==='ledger') renderLedger();
 }
 
+// ---- Bank accounts ----
+function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function newId(){ return 'a'+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
+function ensureAccounts(){
+  if(!Array.isArray(state.accounts) || state.accounts.length===0){
+    state.accounts = [{ id:newId(), name:'Main account', tagline:'', opening:Number(state.settings.startBalance)||0 }];
+  }
+  const firstId = state.accounts[0].id;
+  state.transactions.forEach(t=>{ if(!t.account) t.account = firstId; });
+}
+function acctName(id){ const a = state.accounts.find(x=>x.id===id); return a ? a.name : 'Unknown account'; }
+function acctLabel(a){ return a.tagline ? a.name+' — '+a.tagline : a.name; }
+function totalOpening(){ return state.accounts.reduce((s,a)=>s+(Number(a.opening)||0),0); }
+
+// Balance of every account, counting entries up to (and including) upToDate if given.
+function accountBalances(upToDate){
+  const bal = {};
+  state.accounts.forEach(a=>{ bal[a.id] = Number(a.opening)||0; });
+  state.transactions.forEach(t=>{
+    if(upToDate && t.date > upToDate) return;
+    if(t.type==='Transfer'){
+      if(bal[t.account]!==undefined) bal[t.account] -= t.amount;
+      if(bal[t.toAccount]!==undefined) bal[t.toAccount] += t.amount;
+      return;
+    }
+    if(bal[t.account]===undefined) return;
+    if(t.type==='Income') bal[t.account] += t.amount;
+    else if(t.type==='Debt') bal[t.account] += (t.direction==='Borrowed' ? t.amount : -t.amount);
+    else bal[t.account] -= t.amount; // Expense, Savings, Investment leave the account
+  });
+  return bal;
+}
+
+function populateAccountSelects(){
+  const from = document.getElementById('fAccount'), to = document.getElementById('fToAccount');
+  const prevFrom = from.value, prevTo = to.value;
+  const opts = state.accounts.map(a=>`<option value="${esc(a.id)}">${esc(acctLabel(a))}</option>`).join('');
+  from.innerHTML = opts; to.innerHTML = opts;
+  const ids = state.accounts.map(a=>a.id);
+  const pref = ids.includes(prevFrom) ? prevFrom : (ids.includes(state.settings.lastAccount) ? state.settings.lastAccount : ids[0]);
+  from.value = pref;
+  to.value = ids.includes(prevTo) ? prevTo : pref;
+  syncToAccount();
+}
+function syncToAccount(){
+  const from = document.getElementById('fAccount'), to = document.getElementById('fToAccount');
+  if(state.accounts.length>1 && to.value===from.value){
+    const other = state.accounts.find(a=>a.id!==from.value);
+    if(other) to.value = other.id;
+  }
+}
+document.getElementById('fAccount').addEventListener('change', syncToAccount);
+
+function applyTypeUI(){
+  const isT = currentType==='Transfer';
+  document.getElementById('catWrap').style.display = isT ? 'none' : 'block';
+  document.getElementById('toAcctWrap').style.display = isT ? 'block' : 'none';
+  document.getElementById('acctLabel').textContent = isT ? 'From account' : 'Account (bank)';
+  document.getElementById('directionWrap').style.display = currentType==='Debt' ? 'block' : 'none';
+}
+
+function renderAccountCards(key){
+  const el = document.getElementById('accountCards');
+  const bal = accountBalances(key+'-31');
+  const flow = {}; state.accounts.forEach(a=>{ flow[a.id] = {in:0, out:0}; });
+  state.transactions.filter(t=>t.date.slice(0,7)===key).forEach(t=>{
+    if(t.type==='Transfer'){
+      if(flow[t.account]) flow[t.account].out += t.amount;
+      if(flow[t.toAccount]) flow[t.toAccount].in += t.amount;
+      return;
+    }
+    const f = flow[t.account]; if(!f) return;
+    const inflow = t.type==='Income' || (t.type==='Debt' && t.direction==='Borrowed');
+    if(inflow) f.in += t.amount; else f.out += t.amount;
+  });
+  let total = 0;
+  const cards = state.accounts.map(a=>{
+    const b = bal[a.id]; total += b;
+    return `<div class="acct-card">
+      <div>
+        <div class="nm">${esc(a.name)}</div>
+        ${a.tagline ? `<div class="tg">${esc(a.tagline)}</div>` : ''}
+        <div class="fl mono">In ${fmt(flow[a.id].in)} · Out ${fmt(flow[a.id].out)} this month</div>
+      </div>
+      <div class="bl mono" style="color:${b<0?'var(--rust)':'var(--paper)'};">${fmt(b)}</div>
+    </div>`;
+  }).join('');
+  el.innerHTML = cards + `<div class="acct-total"><span>Total across accounts</span><span class="mono">${fmt(total)}</span></div>
+    <div class="note" style="font-size:11px; color:rgba(243,239,228,0.4); padding:0 14px;">Balance at the end of ${monthLabel(viewingDate)}. Transfers between your own accounts move money without counting as income or expense.</div>`;
+}
+
+function renderAccountSettings(){
+  const el = document.getElementById('acctList');
+  el.innerHTML = state.accounts.map(a=>`
+    <div class="acct-edit" data-id="${esc(a.id)}">
+      <label>Bank name</label>
+      <input type="text" class="ae-name" value="${esc(a.name)}">
+      <label>What it's used for (tagline)</label>
+      <input type="text" class="ae-tag" value="${esc(a.tagline)}" placeholder="e.g. Salary and bills">
+      <label>Opening balance (₹)</label>
+      <input type="number" class="ae-open" inputmode="decimal" value="${Number(a.opening)||0}">
+      <button class="export-btn ae-del" style="margin-top:12px; border-color:var(--rust); color:var(--rust);">Delete this account</button>
+    </div>`).join('');
+  el.querySelectorAll('.ae-del').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      const id = btn.closest('.acct-edit').dataset.id;
+      if(state.accounts.length<=1){ toast('Keep at least one account'); return; }
+      if(state.transactions.some(t=>t.account===id || t.toAccount===id)){ toast('It has entries. Rename it instead'); return; }
+      state.accounts = state.accounts.filter(a=>a.id!==id);
+      await saveState();
+      renderAccountSettings(); populateAccountSelects(); renderDashboard();
+      toast('Account deleted');
+    });
+  });
+}
+document.getElementById('saveAccts').addEventListener('click', async ()=>{
+  document.querySelectorAll('#acctList .acct-edit').forEach(box=>{
+    const a = state.accounts.find(x=>x.id===box.dataset.id); if(!a) return;
+    a.name = box.querySelector('.ae-name').value.trim() || 'Account';
+    a.tagline = box.querySelector('.ae-tag').value.trim();
+    a.opening = parseFloat(box.querySelector('.ae-open').value)||0;
+  });
+  await saveState();
+  populateAccountSelects(); renderDashboard(); renderLedger();
+  toast('Accounts saved');
+});
+document.getElementById('addAcct').addEventListener('click', async ()=>{
+  state.accounts.push({ id:newId(), name:'New account', tagline:'', opening:0 });
+  await saveState();
+  renderAccountSettings(); populateAccountSelects();
+  toast('Account added. Edit its name below');
+});
+
 // ---- Add form ----
 function populateCategorySelect(){
   const sel = document.getElementById('fCategory');
@@ -398,7 +559,7 @@ document.querySelectorAll('#typeTabs button').forEach(b=>{
     b.classList.add('active');
     currentType = b.dataset.type;
     populateCategorySelect();
-    document.getElementById('directionWrap').style.display = currentType==='Debt' ? 'block' : 'none';
+    applyTypeUI();
   });
 });
 // ---- 50/30/20 Planner ----
@@ -433,7 +594,7 @@ function renderPlan(){
        <button class="save-btn" id="logSalaryBtn" style="margin-top:12px;">Log ₹${salary.toLocaleString('en-IN')} as this month's Salary income</button>`;
   box.style.display = 'block';
   document.getElementById('logSalaryBtn').addEventListener('click', async ()=>{
-    state.transactions.push({ id:Date.now(), date: new Date().toISOString().slice(0,10), type:'Income', category: state.categories.Income.includes('Salary')?'Salary':state.categories.Income[0], description:'Salary', amount: salary, mode:'Bank Transfer', direction:'' });
+    state.transactions.push({ id:Date.now(), date: new Date().toISOString().slice(0,10), type:'Income', category: state.categories.Income.includes('Salary')?'Salary':state.categories.Income[0], description:'Salary', amount: salary, mode:'Bank Transfer', direction:'', account: document.getElementById('fAccount').value || state.accounts[0].id, toAccount:'' });
     await persistTxns();
     toast('Salary logged as income');
   });
@@ -453,15 +614,24 @@ document.getElementById('saveTxn').addEventListener('click', async ()=>{
   const date = document.getElementById('fDate').value;
   const amount = parseFloat(document.getElementById('fAmount').value);
   if(!date || !amount || amount<=0){ toast('Enter a date and amount'); return; }
+  const account = document.getElementById('fAccount').value;
+  const toAccount = currentType==='Transfer' ? document.getElementById('fToAccount').value : '';
+  if(!account){ toast('Choose an account'); return; }
+  if(currentType==='Transfer'){
+    if(state.accounts.length<2){ toast('Add a second account in Settings first'); return; }
+    if(!toAccount || toAccount===account){ toast('Pick two different accounts'); return; }
+  }
   const txn = {
     id: Date.now(),
     date, type: currentType,
-    category: document.getElementById('fCategory').value,
+    category: currentType==='Transfer' ? 'Transfer' : document.getElementById('fCategory').value,
     description: document.getElementById('fDesc').value || '',
     amount, mode: document.getElementById('fMode').value,
-    direction: currentType==='Debt' ? document.getElementById('fDirection').value : ''
+    direction: currentType==='Debt' ? document.getElementById('fDirection').value : '',
+    account, toAccount
   };
   state.transactions.push(txn);
+  state.settings.lastAccount = account;
   await persistTxns();
   document.getElementById('fDesc').value=''; document.getElementById('fAmount').value='';
   toast('Entry saved');
@@ -475,15 +645,19 @@ function renderLedger(){
   const el = document.getElementById('txnList');
   if(list.length===0){ el.innerHTML = '<div class="empty">No entries for this month yet. Tap Add to log one.</div>'; return; }
   el.innerHTML = list.map(t=>{
-    const isNeg = t.type==='Expense' || (t.type==='Debt' && t.direction==='Repaid');
+    const isT = t.type==='Transfer';
+    const isNeg = t.type==='Expense' || t.type==='Savings' || t.type==='Investment' || (t.type==='Debt' && t.direction==='Repaid');
+    const sub = isT
+      ? `Transfer · ${esc(acctName(t.account))} → ${esc(acctName(t.toAccount))}`
+      : `${esc(t.type)} · ${esc(t.category)}${t.direction ? ' · '+esc(t.direction) : ''} · ${esc(acctName(t.account))}`;
     return `<div class="txn-row">
       <div class="txn-left">
         <div class="txn-date">${t.date}</div>
-        <div class="txn-desc">${t.description || t.category}</div>
-        <div class="txn-cat">${t.type} · ${t.category}${t.direction ? ' · '+t.direction : ''}</div>
+        <div class="txn-desc">${esc(t.description || t.category)}</div>
+        <div class="txn-cat">${sub}</div>
       </div>
       <div class="txn-right">
-        <div class="txn-amt ${isNeg?'neg':'pos'} mono">${isNeg?'-':'+'}${fmt(t.amount)}</div>
+        <div class="txn-amt ${isT?'neu':(isNeg?'neg':'pos')} mono">${isT?'':(isNeg?'-':'+')}${fmt(t.amount)}</div>
         <button class="txn-del" data-id="${t.id}">delete</button>
       </div>
     </div>`;
@@ -511,6 +685,7 @@ function monthTotals(key){
 function renderDashboard(){
   const key = monthKey(viewingDate);
   const m = monthTotals(key);
+  renderAccountCards(key);
   document.getElementById('kpiIncome').textContent = fmt(m.income);
   document.getElementById('kpiExpense').textContent = fmt(m.expense);
   document.getElementById('kpiSavings').textContent = fmt(m.savings + m.investment);
@@ -567,7 +742,6 @@ function renderDashboard(){
 
 // ---- Settings ----
 document.getElementById('saveSettings').addEventListener('click', async ()=>{
-  state.settings.startBalance = parseFloat(document.getElementById('setBalance').value)||0;
   state.settings.startDebt = parseFloat(document.getElementById('setDebt').value)||0;
   await persistSettings();
   toast('Settings saved');
@@ -601,10 +775,11 @@ function renderCatLists(){
 }
 document.getElementById('wipeBtn').addEventListener('click', async ()=>{
   if(!confirm('Erase all transactions and settings on this device? This cannot be undone.')) return;
-  state = { transactions: [], categories: JSON.parse(JSON.stringify(DEFAULT_CATS)), settings: { startBalance:0, startDebt:0 } };
+  state = { transactions: [], accounts: [], categories: JSON.parse(JSON.stringify(DEFAULT_CATS)), settings: { startBalance:0, startDebt:0, autoBackup:true, lastBackupAt:null, txnsSinceBackup:0 } };
+  ensureAccounts();
   await persistTxns(); await persistCats(); await persistSettings();
-  document.getElementById('setBalance').value=0; document.getElementById('setDebt').value=0;
-  renderCatLists(); renderDashboard(); renderLedger();
+  document.getElementById('setDebt').value=0;
+  renderCatLists(); renderAccountSettings(); populateAccountSelects(); populateCategorySelect(); renderDashboard(); renderLedger();
   toast('All data erased');
 });
 
@@ -632,29 +807,30 @@ function buildWorkbookXML(){
   const year = viewingDate.getFullYear();
 
   // Transactions sheet
-  let txnRows = headerRow(['Date','Type','Category','Description','Amount','Payment Mode','Month','Direction (Debt only)']);
+  let txnRows = headerRow(['Date','Type','Category','Description','Amount','Payment Mode','Month','Direction (Debt only)','Account','To Account (transfers)']);
   state.transactions.slice().sort((a,b)=>a.date.localeCompare(b.date)).forEach(t=>{
     const d = new Date(t.date);
-    const neg = t.type==='Expense' || (t.type==='Debt'&&t.direction==='Repaid');
-    txnRows += `<Row>${cellStr(t.date)}${cellStr(t.type)}${cellStr(t.category)}${cellStr(t.description)}${cellNum(t.amount, neg?'sExpense':'sIncome')}${cellStr(t.mode)}${cellStr(monthLabel(d))}${cellStr(t.direction||'')}</Row>`;
+    const neg = t.type==='Expense' || t.type==='Savings' || t.type==='Investment' || (t.type==='Debt'&&t.direction==='Repaid');
+    const amtStyle = t.type==='Transfer' ? 'sBold' : (neg?'sExpense':'sIncome');
+    txnRows += `<Row>${cellStr(t.date)}${cellStr(t.type)}${cellStr(t.category)}${cellStr(t.description)}${cellNum(t.amount, amtStyle)}${cellStr(t.mode)}${cellStr(monthLabel(d))}${cellStr(t.direction||'')}${cellStr(acctName(t.account))}${cellStr(t.toAccount?acctName(t.toAccount):'')}</Row>`;
   });
 
   // Monthly Summary sheet
   let sumRows = headerRow(['Month','Income','Expense','Savings','Investment','Net Cash Flow','Opening Balance','Closing Balance','Debt Borrowed','Debt Repaid','Outstanding Debt']);
   const months = [];
   for(let i=0;i<12;i++){ const d = new Date(year, i, 1); months.push({key:monthKey(d), label:monthLabel(d)}); }
-  let openBal = state.settings.startBalance||0, openDebt = state.settings.startDebt||0;
+  let openBal = totalOpening(), openDebt = state.settings.startDebt||0;
   let ytd = {income:0,expense:0,savings:0,investment:0,net:0,debtB:0,debtR:0};
   months.forEach(m=>{
     const t = monthTotals(m.key);
     const net = t.income - t.expense - t.savings - t.investment;
-    const closeBal = openBal + net;
+    const closeBal = openBal + net + t.debtBorrowed - t.debtRepaid;
     const closeDebt = openDebt + t.debtBorrowed - t.debtRepaid;
     sumRows += `<Row>${cellStr(m.label)}${cellNum(t.income)}${cellNum(t.expense)}${cellNum(t.savings)}${cellNum(t.investment)}${cellNum(net)}${cellNum(openBal)}${cellNum(closeBal)}${cellNum(t.debtBorrowed)}${cellNum(t.debtRepaid)}${cellNum(closeDebt)}</Row>`;
     ytd.income+=t.income; ytd.expense+=t.expense; ytd.savings+=t.savings; ytd.investment+=t.investment; ytd.net+=net; ytd.debtB+=t.debtBorrowed; ytd.debtR+=t.debtRepaid;
     openBal = closeBal; openDebt = closeDebt;
   });
-  sumRows += `<Row>${cellStr('TOTAL / YTD','sTotal')}${cellNum(ytd.income,'sTotal')}${cellNum(ytd.expense,'sTotal')}${cellNum(ytd.savings,'sTotal')}${cellNum(ytd.investment,'sTotal')}${cellNum(ytd.net,'sTotal')}${cellNum(state.settings.startBalance||0,'sTotal')}${cellNum(openBal,'sTotal')}${cellNum(ytd.debtB,'sTotal')}${cellNum(ytd.debtR,'sTotal')}${cellNum(openDebt,'sTotal')}</Row>`;
+  sumRows += `<Row>${cellStr('TOTAL / YTD','sTotal')}${cellNum(ytd.income,'sTotal')}${cellNum(ytd.expense,'sTotal')}${cellNum(ytd.savings,'sTotal')}${cellNum(ytd.investment,'sTotal')}${cellNum(ytd.net,'sTotal')}${cellNum(totalOpening(),'sTotal')}${cellNum(openBal,'sTotal')}${cellNum(ytd.debtB,'sTotal')}${cellNum(ytd.debtR,'sTotal')}${cellNum(openDebt,'sTotal')}</Row>`;
 
   // Dashboard sheet — styled snapshot, values only (no live formulas/charts in this format)
   const key = monthKey(viewingDate);
@@ -697,6 +873,11 @@ function buildWorkbookXML(){
     catRows += `<Row>${cellStr(state.categories.Income[i]||'')}${cellStr(state.categories.Expense[i]||'')}${cellStr(state.categories.Savings[i]||'')}${cellStr(state.categories.Investment[i]||'')}${cellStr(state.categories.Debt[i]||'')}</Row>`;
   }
 
+  // Accounts sheet
+  const balNow = accountBalances();
+  let acctRows = headerRow(['Account','Tagline','Opening Balance','Current Balance']);
+  state.accounts.forEach(a=>{ acctRows += `<Row>${cellStr(a.name)}${cellStr(a.tagline||'')}${cellNum(a.opening,'sBold')}${cellNum(balNow[a.id],'sBold')}</Row>`; });
+
   const xml = `<?xml version="1.0"?>
 <?mso-application progid="Excel.Sheet"?>
 <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
@@ -718,6 +899,7 @@ function buildWorkbookXML(){
  ${sheetXML('Monthly Summary', sumRows)}
  ${sheetXML('Dashboard', dashRows)}
  ${sheetXML('Categories', catRows)}
+ ${sheetXML('Accounts', acctRows)}
 </Workbook>`;
   return { xml, year };
 }
@@ -772,15 +954,17 @@ function parseBackupXML(text){
   const sheets = Array.from(doc.getElementsByTagName('Worksheet'));
   const byName = n => sheets.find(w => (w.getAttribute('ss:Name') || w.getAttribute('Name')) === n);
   const rowsOf = w => Array.from(w.getElementsByTagName('Row')).map(r => Array.from(r.getElementsByTagName('Cell')).map(c => { const d = c.getElementsByTagName('Data')[0]; return d ? d.textContent : ''; }));
-  const out = { transactions: [], categories: null };
+  const out = { transactions: [], categories: null, accounts: [] };
   const tw = byName('Transactions');
   if(!tw) throw new Error('No Transactions sheet found');
   rowsOf(tw).slice(1).forEach(r => {
-    const [date,type,category,description,amount,mode,,direction] = r;
+    const [date,type,category,description,amount,mode,,direction,accountName,toAccountName] = r;
     const amt = parseFloat(amount);
     if(!date || !type || !(amt>0)) return;
-    out.transactions.push({ id: Date.now()+Math.random(), date, type, category: category||'', description: description||'', amount: amt, mode: mode||'Other', direction: direction||'' });
+    out.transactions.push({ id: Date.now()+Math.random(), date, type, category: category||'', description: description||'', amount: amt, mode: mode||'Other', direction: direction||'', accountName: accountName||'', toAccountName: toAccountName||'' });
   });
+  const aw = byName('Accounts');
+  if(aw) out.accounts = rowsOf(aw).slice(1).filter(r=>r[0]).map(r=>({ name:r[0], tagline:r[1]||'', opening: parseFloat(r[2])||0 }));
   const cw = byName('Categories');
   if(cw){
     const rows = rowsOf(cw);
@@ -798,15 +982,28 @@ document.getElementById('importFile').addEventListener('change', async (e)=>{
   if(!file) return;
   try{
     const parsed = parseBackupXML(await file.text());
-    const sig = t => [t.date,t.type,t.category,t.description,t.amount,t.direction||''].join('|');
+    const findAcct = name => state.accounts.find(a=>a.name.trim().toLowerCase()===String(name).trim().toLowerCase());
+    parsed.accounts.forEach(pa => { if(!findAcct(pa.name)) state.accounts.push({ id:newId(), name:pa.name, tagline:pa.tagline, opening:pa.opening }); });
+    const acctId = name => {
+      if(!name) return state.accounts[0].id;
+      let a = findAcct(name);
+      if(!a){ a = { id:newId(), name:name, tagline:'', opening:0 }; state.accounts.push(a); }
+      return a.id;
+    };
+    const sig = t => [t.date,t.type,t.category,t.description,t.amount,t.direction||'',acctName(t.account),t.toAccount?acctName(t.toAccount):''].join('|');
     const have = new Set(state.transactions.map(sig));
     let added = 0;
-    parsed.transactions.forEach(t => { if(!have.has(sig(t))){ state.transactions.push(t); have.add(sig(t)); added++; } });
+    parsed.transactions.forEach(p => {
+      const t = Object.assign({}, p, { account: acctId(p.accountName), toAccount: p.type==='Transfer' ? acctId(p.toAccountName) : '' });
+      delete t.accountName; delete t.toAccountName;
+      if(!have.has(sig(t))){ state.transactions.push(t); have.add(sig(t)); added++; }
+    });
     if(parsed.categories){
       Object.keys(parsed.categories).forEach(k => parsed.categories[k].forEach(c => { if(!state.categories[k].includes(c)) state.categories[k].push(c); }));
     }
     await persistTxns(); await persistCats();
-    populateCategorySelect(); renderDashboard(); renderLedger(); renderCatLists();
+    await saveState();
+    populateCategorySelect(); populateAccountSelects(); renderDashboard(); renderLedger(); renderCatLists(); renderAccountSettings();
     toast(added + ' entries imported');
   }catch(err){ toast('Could not read that file'); }
 });
@@ -820,6 +1017,9 @@ if('serviceWorker' in navigator){
 (async ()=>{
   await loadState();
   populateCategorySelect();
+  populateAccountSelects();
+  applyTypeUI();
+  await saveState();
   document.getElementById('monthLabel').textContent = monthLabel(viewingDate);
   renderDashboard();
 })();
